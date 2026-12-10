@@ -1166,8 +1166,13 @@ func (a *app) avatar(c *ui.Context, p palette, url, name string, size float32) {
 func (a *app) topBar(c *ui.Context, p *page) {
 	width, _ := a.roomSize(c)
 	searchMin := onOff(width >= minWinW, float32(184), 0)
-	ui.Row(c).Height(topBarHeight).Padding(0, a.topRightInset(c), 0, brandBarLeft()).Gap(topGap).AlignItems(ui.Center).DragWindow().Children(func() {
-		ui.Row(c.Key("top-left")).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+	bar := ui.Row(c).Height(topBarHeight).Gap(topGap).DragWindow()
+	if width >= 1100 {
+		bar.Grid().ColumnTracks(ui.Fr(1).MinContent(), ui.Fr(1).Min(searchMin), ui.Fr(1).MinContent()).AlignContent(ui.Center)
+	}
+	bar.AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("top-left")).Margin(0, 0, 0, brandBarLeft()).Gap(4).AlignItems(ui.Center).
+			JustifySelf(ui.Start).Shrink(1).MinWidth(0).Children(func() {
 			// 我的 is a root, so it names itself here and backs to the pages it
 			// was opened over; any page over it backs as usual.
 			mine := a.isMine(p) && p == a.pages[0] && a.mineFrom != nil && !(p.grid && p.playing) // a video of it plays: back to its covers first
@@ -1210,7 +1215,9 @@ func (a *app) topBar(c *ui.Context, p *page) {
 		ui.Row(c.Key("search-slot")).Grow(1).Basis(0).MinWidth(searchMin).Justify(ui.Center).Children(func() {
 			a.topBarSearch(c, p)
 		})
-		a.topRightControls(c, ui.Row(c.Key("top-right")).Gap(6).AlignItems(ui.Center).Shrink(0), true)
+		right := ui.Row(c.Key("top-right")).Margin(0, a.topRightInset(c), 0, 0).Gap(6).
+			AlignItems(ui.Center).JustifySelf(ui.End).Shrink(0)
+		a.topRightControls(c, right, true)
 	})
 }
 
