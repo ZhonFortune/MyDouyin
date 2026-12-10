@@ -702,6 +702,9 @@ func TestSingleVisibleModeShowsBrandActionsDirectly(t *testing.T) {
 			a.modes.hide(mode, true)
 		}
 	}
+	tt = newTesterSized(a, 960, 760)
+	tt.Frame()
+	tt.Frame()
 	quits := 0
 	a.quit = func() { quits++ }
 	a.brandMenuOpen = true
@@ -714,6 +717,9 @@ func TestSingleVisibleModeShowsBrandActionsDirectly(t *testing.T) {
 	quit, hasQuit := tt.Find("退出 MyDouyin")
 	if !hasSplit || !hasWindow || !hasQuit || split.Y != window.Y || window.Y != quit.Y || split.X >= window.X || window.X >= quit.X {
 		t.Fatalf("expected three inline actions in order, got split=%+v window=%+v quit=%+v", split, window, quit)
+	}
+	if search, ok := tt.Access("搜索"); !ok || search.Bounds.W < 120 {
+		t.Fatalf("single-mode actions leave too little search width: %+v", search.Bounds)
 	}
 	if err := tt.Click("退出 MyDouyin"); err != nil {
 		t.Fatal(err)

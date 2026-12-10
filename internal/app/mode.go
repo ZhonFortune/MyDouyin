@@ -1801,7 +1801,11 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 func (a *app) brandActions(c *ui.Context, compact bool) {
 	action := func(key string, icon *ui.SVG, title, sub, keys string) bool {
 		if compact {
-			return iconButton(c.Key(key), icon, 16, pal.muted, title).Shrink(0).Tooltip(tl(title)).Clicked()
+			button := iconButton(c.Key(key), icon, 16, pal.muted, title)
+			if width, _ := c.Size(); width < 1100 {
+				button.Size(32, 32)
+			}
+			return button.Shrink(0).Tooltip(tl(title)).Clicked()
 		}
 		button := ui.ButtonBase(c.Key(key)).Row().Padding(8, 10).Gap(10).Radius(10).
 			AlignItems(ui.Center).FocusRing(false).Label(tl(title))
@@ -1878,11 +1882,10 @@ func (a *app) brandActions(c *ui.Context, compact bool) {
 
 func (a *app) quitConfirmDialog(c *ui.Context) {
 	width, _ := c.Size()
-	title := tl("确定退出 MyDouyin？")
 	ui.DialogBase(c.Key("quit-confirm"), &a.quitConfirmOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.5))
-		panel.Width(min(360, width-32)).Radius(16).Padding(20).Gap(12).Background(pal.popover).Label(title)
-		ui.Text(c, title).FontSize(17).FontWeight(700).TextColor(pal.strong)
+		panel.Width(min(360, width-32)).Radius(16).Padding(20).Gap(12).Background(pal.popover).Label(tl("确定退出 MyDouyin？"))
+		ui.Text(c, tl("确定退出 MyDouyin？")).FontSize(17).FontWeight(700).TextColor(pal.strong)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 			if ui.Button(c.Key("cancel"), tl("取消")).Clicked() {
 				a.quitConfirmOpen = false
