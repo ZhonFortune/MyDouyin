@@ -695,6 +695,44 @@ func TestBrandMenuQuits(t *testing.T) {
 	}
 }
 
+func TestSingleVisibleModeShowsBrandActionsDirectly(t *testing.T) {
+	a, tt := allModesApp(t)
+	for _, mode := range a.modes.shown() {
+		if mode != modeDouyin {
+			a.modes.hide(mode, true)
+		}
+	}
+	quits := 0
+	a.quit = func() { quits++ }
+	a.brandMenuOpen = true
+	tt.Frame()
+	if _, found := tt.Find("切换模式"); found || a.brandMenuOpen {
+		t.Fatalf("single mode still shows the switcher: open=%v texts=%q", a.brandMenuOpen, tt.Texts())
+	}
+	split, hasSplit := tt.Find("分屏")
+	window, hasWindow := tt.Find("副屏独立窗口")
+	quit, hasQuit := tt.Find("退出 MyDouyin")
+	if !hasSplit || !hasWindow || !hasQuit || split.Y != window.Y || window.Y != quit.Y || split.X >= window.X || window.X >= quit.X {
+		t.Fatalf("expected three inline actions in order, got split=%+v window=%+v quit=%+v", split, window, quit)
+	}
+	if err := tt.Click("退出 MyDouyin"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if quits != 1 {
+		t.Fatalf("direct quit invoked %d times, want 1", quits)
+	}
+
+	a.modes.hide(modeTikTok, false)
+	tt.Frame()
+	if _, found := tt.Find("切换模式"); !found {
+		t.Fatalf("switcher missing with two visible modes in the same group: %q", tt.Texts())
+	}
+	if _, found := tt.Find("退出 MyDouyin"); found {
+		t.Fatalf("quit action shown outside the multi-mode menu: %q", tt.Texts())
+	}
+}
+
 func TestModeGroupsBrandMenuTabsAndMemory(t *testing.T) {
 	a, tt := allModesApp(t)
 
