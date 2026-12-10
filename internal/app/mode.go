@@ -1801,11 +1801,7 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 func (a *app) brandActions(c *ui.Context, compact bool) {
 	action := func(key string, icon *ui.SVG, title, sub, keys string) bool {
 		if compact {
-			button := iconButton(c.Key(key), icon, 16, pal.muted, title)
-			if width, _ := c.Size(); width < 1100 {
-				button.Size(32, 32)
-			}
-			return button.Shrink(0).Tooltip(tl(title)).Clicked()
+			return iconButton(c.Key(key), icon, 16, pal.muted, title).Shrink(0).Tooltip(tl(title)).Clicked()
 		}
 		button := ui.ButtonBase(c.Key(key)).Row().Padding(8, 10).Gap(10).Radius(10).
 			AlignItems(ui.Center).FocusRing(false).Label(tl(title))
@@ -1851,24 +1847,24 @@ func (a *app) brandActions(c *ui.Context, compact bool) {
 			a.openSplitWindow(onOff(sideable(a.mode), a.mode, modeNone))
 		}
 	} else if !a.split.detached {
+		if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏", closeKey) {
+			a.splitClose()
+		}
 		if action("split-window-detach", iconExternalWindow, "弹出独立窗口", "把副栏弹出到独立副窗，主屏恢复 100% 宽度", "") {
 			a.detachSplitWindow()
 		}
 		if sideable(a.mode) && action("split-pin", iconPin, "固定到分屏", "把这里在播的挪到副栏", pinKey) {
 			a.splitPin()
 		}
-		if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏", closeKey) {
+	} else {
+		if action("split-close", iconClose, "关闭副窗", "关闭副屏独立窗口并停止副屏播放", closeKey) {
 			a.splitClose()
 		}
-	} else {
 		if sideable(a.mode) && action("split-window-send", iconExternalWindow, "发送到副屏窗口", "把当前频道移入副屏独立窗口，主屏回到上一频道", pinKey) {
 			a.openSplitWindow(a.mode)
 		}
 		if action("split-window-dock", iconPipBack, "收回分屏", "把副屏独立窗口收回主窗口并排显示", "") {
 			a.dockSplitWindow()
-		}
-		if action("split-close", iconClose, "关闭副窗", "关闭副屏独立窗口并停止副屏播放", closeKey) {
-			a.splitClose()
 		}
 	}
 	if action("quit", iconLogout, "退出 MyDouyin", "关闭窗口并退出程序", "") {
