@@ -1836,7 +1836,7 @@ func (a *app) brandActions(c *ui.Context, compact bool) {
 		if playing {
 			sub = "这里在播的挪到副栏，主栏回到上一个模式"
 		}
-		if action("split-open", iconLayers, "分屏", sub, splitKey) {
+		if action("split-open", iconSplitLayers, "分屏", sub, splitKey) {
 			a.splitOpen()
 		}
 		winSub := "在独立副窗看直播、长视频或小说，主屏保持 100% 宽度"
