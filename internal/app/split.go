@@ -277,7 +277,7 @@ func (a *app) splitButton(c *ui.Context) {
 	if keys != "" {
 		keys = "  " + keys
 	}
-	if iconButton(c.Key("split"), iconSplitLayers, 16, white, label).Tooltip(fmt.Sprintf("%s%s", tl(label), keys)).Clicked() {
+	if iconButton(c.Key("split"), iconLayers, 16, white, label).Tooltip(fmt.Sprintf("%s%s", tl(label), keys)).Clicked() {
 		if a.split.on {
 			if a.split.detached {
 				a.openSplitWindow(a.mode)

@@ -1044,6 +1044,7 @@ var enText = map[string]string{
 	"退出分屏":        "Exit split view",
 	"副栏停止播放，只留主栏": "Stop side pane playback, keep only main pane",
 	"退出 MyDouyin": "Quit MyDouyin",
+	"确定退出 MyDouyin？": "Quit MyDouyin?",
 	"关闭窗口并退出程序":   "Close the window and quit the app",
 	"%s·副":        "%s · Side",
 	"顺序和显示":       "Order and visibility",

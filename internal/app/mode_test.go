@@ -719,8 +719,26 @@ func TestSingleVisibleModeShowsBrandActionsDirectly(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if quits != 1 {
-		t.Fatalf("direct quit invoked %d times, want 1", quits)
+	if quits != 0 || !tt.HasText("确定退出 MyDouyin？") {
+		t.Fatalf("expected confirmation before quitting, got %d quits and texts %q", quits, tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if quits != 0 || a.quitConfirmOpen {
+		t.Fatalf("cancel: quit %d times, confirmation open %v", quits, a.quitConfirmOpen)
+	}
+	if err := tt.Click("退出 MyDouyin"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("退出"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if quits != 1 || a.quitConfirmOpen {
+		t.Fatalf("confirm: quit %d times, confirmation open %v", quits, a.quitConfirmOpen)
 	}
 
 	a.modes.hide(modeTikTok, false)

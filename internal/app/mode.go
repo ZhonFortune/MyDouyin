@@ -1836,7 +1836,7 @@ func (a *app) brandActions(c *ui.Context, compact bool) {
 		if playing {
 			sub = "这里在播的挪到副栏，主栏回到上一个模式"
 		}
-		if action("split-open", iconSplitLayers, "分屏", sub, splitKey) {
+		if action("split-open", iconLayers, "分屏", sub, splitKey) {
 			a.splitOpen()
 		}
 		winSub := "在独立副窗看直播、长视频或小说，主屏保持 100% 宽度"
@@ -1868,8 +1868,31 @@ func (a *app) brandActions(c *ui.Context, compact bool) {
 		}
 	}
 	if action("quit", iconLogout, "退出 MyDouyin", "关闭窗口并退出程序", "") {
-		a.quit()
+		if compact {
+			a.quitConfirmOpen = true
+		} else {
+			a.quit()
+		}
 	}
+}
+
+func (a *app) quitConfirmDialog(c *ui.Context) {
+	width, _ := c.Size()
+	title := tl("确定退出 MyDouyin？")
+	ui.DialogBase(c.Key("quit-confirm"), &a.quitConfirmOpen, func(back, panel ui.Element) {
+		back.Background(ui.RGBA(0, 0, 0, 0.5))
+		panel.Width(min(360, width-32)).Radius(16).Padding(20).Gap(12).Background(pal.popover).Label(title)
+		ui.Text(c, title).FontSize(17).FontWeight(700).TextColor(pal.strong)
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c.Key("cancel"), tl("取消")).Clicked() {
+				a.quitConfirmOpen = false
+			}
+			if ui.Button(c.Key("confirm"), tl("退出")).Clicked() && a.quitConfirmOpen {
+				a.quitConfirmOpen = false
+				a.quit()
+			}
+		})
+	})
 }
 
 func (a *app) brandMenuGroupRow(c *ui.Context, g modeGroup, groupIdx int) {
