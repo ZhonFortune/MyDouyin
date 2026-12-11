@@ -1801,7 +1801,11 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 func (a *app) brandActions(c *ui.Context, compact bool) {
 	action := func(key string, icon *ui.SVG, title, sub, keys string) bool {
 		if compact {
-			return iconButton(c.Key(key), icon, 16, pal.muted, title).Shrink(0).Tooltip(tl(title)).Clicked()
+			button := iconButton(c.Key(key), icon, 16, pal.muted, title)
+			if width, _ := a.roomSize(c); width < 1100 {
+				button.Size(32, 32)
+			}
+			return button.Shrink(0).Tooltip(tl(title)).Clicked()
 		}
 		button := ui.ButtonBase(c.Key(key)).Row().Padding(8, 10).Gap(10).Radius(10).
 			AlignItems(ui.Center).FocusRing(false).Label(tl(title))

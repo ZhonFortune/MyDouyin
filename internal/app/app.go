@@ -358,7 +358,6 @@ type app struct {
 	liveChat            *liveRoomView
 
 	searchBox      ui.Handle
-	topSearchField ui.Handle
 	toast          string     // a message to show once
 	indicator      indicator  // the speed or volume a key set, in the stage's middle (#26)
 	me             dy.User    // the account logged in, once known

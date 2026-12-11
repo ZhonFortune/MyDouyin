@@ -487,6 +487,14 @@ func (a *app) orbitView(c *ui.Context) {
 	})
 }
 
+// chrome is what every page shares, over it: the dock down the left and the
+// buttons at the top right (including the update pill when a release is found).
+func (a *app) chrome(c *ui.Context, p *page) {
+	_, h := a.roomSize(c)
+	a.dock(c, h)
+	a.topRight(c)
+}
+
 func (a *app) pinButton(c *ui.Context) ui.Element {
 	pinned := a.alwaysOnTop
 	label := onOff(pinned, "取消置顶", "窗口置顶")
@@ -913,15 +921,14 @@ func (a *app) windowTopControls(c *ui.Context, compact bool) {
 	})
 }
 
-func (a *app) topRightInset(c *ui.Context) float32 {
-	if a.splitHorizontal() {
-		return 14
-	}
-	return 18 + windowTitleBarRight(c)
-}
-
 func (a *app) topRight(c *ui.Context) {
-	right := a.topRightInset(c)
+	horizSplit := a.splitHorizontal()
+	right := float32(18)
+	if !horizSplit {
+		right += windowTitleBarRight(c)
+	} else {
+		right = 14
+	}
 	row := ui.Row(c.Key("top-right")).Absolute().Top(11).Right(right).Gap(6).AlignItems(ui.Center).ZIndex(30)
 	w, _ := a.roomSize(c)
 	if b := row.Bounds(); b.W > 0 {
@@ -935,26 +942,13 @@ func (a *app) topRight(c *ui.Context) {
 			measuredServices(sv, &a.topRightX, r.X)
 		}
 	})
-	a.topRightControls(c, row, false)
-}
-
-func (a *app) topRightControls(c *ui.Context, row ui.Element, inline bool) {
-	horizSplit := a.splitHorizontal()
-	w, _ := a.roomSize(c)
+	availW := w - right
 	var nameW float32
-	if inline {
-		nameW = onOff(w < 1100, float32(56), 100)
-		if w < 1100 && !horizSplit && a.showUpdatePill() {
-			nameW = 32
-		}
-	} else {
-		availW := w - a.topRightInset(c)
-		switch {
-		case availW >= 1080:
-			nameW = 100
-		case availW >= 920:
-			nameW = 56
-		}
+	switch {
+	case availW >= 1080:
+		nameW = 100
+	case availW >= 920:
+		nameW = 56
 	}
 	row.Children(func() {
 		if !horizSplit {

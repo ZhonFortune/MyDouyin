@@ -526,10 +526,8 @@ func (a *app) view(c *ui.Context) {
 			})
 			return
 		}
-		_, roomHeight := a.roomSize(c)
-		a.dock(c, roomHeight)
+		a.chrome(c, p) // first: the focus comes to the dock first; it is drawn over the page
 		if a.isHome(p) {
-			a.topRight(c)
 			a.orbitView(c)
 			return
 		}
@@ -820,11 +818,8 @@ func (a *app) searchList(c *ui.Context) {
 	if len(words) == 0 && !hasRecent {
 		return
 	}
-	field := c.Resolve(a.topSearchField).Bounds()
-	if field.W <= 0 {
-		return
-	}
-	ui.Column(c.Key("hot")).Absolute().Top(52).Left(field.X).Width(field.W).Padding(8, 6).Radius(12).
+	left, width := a.searchField(c)
+	ui.Column(c.Key("hot")).Absolute().Top(52).Left(left).Width(width).Padding(8, 6).Radius(12).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).Children(func() {
 		if q == "" {
 			a.hubRecentRows(c, func(w string) {
@@ -1162,17 +1157,11 @@ func (a *app) avatar(c *ui.Context, p palette, url, name string, size float32) {
 	})
 }
 
-// topBar lays out navigation, search, and window controls in one row.
+// topBar holds the way back with the page's name, and the search field in
+// the middle; it drags the window. The buttons at its right are chrome's.
 func (a *app) topBar(c *ui.Context, p *page) {
-	width, _ := a.roomSize(c)
-	searchMin := onOff(width >= minWinW, float32(184), 0)
-	bar := ui.Row(c).Height(topBarHeight).Gap(topGap).DragWindow()
-	if width >= 1100 {
-		bar.Grid().ColumnTracks(ui.Fr(1).MinContent(), ui.Fr(1).Min(searchMin), ui.Fr(1).MinContent()).AlignContent(ui.Center)
-	}
-	bar.AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("top-left")).Margin(0, 0, 0, brandBarLeft()).Gap(4).AlignItems(ui.Center).
-			JustifySelf(ui.Start).Shrink(1).MinWidth(0).Children(func() {
+	ui.Row(c).Height(topBarHeight).Padding(0, 8, 0, brandBarLeft()).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
+		a.topLeft(c, "top-left", func() {
 			// 我的 is a root, so it names itself here and backs to the pages it
 			// was opened over; any page over it backs as usual.
 			mine := a.isMine(p) && p == a.pages[0] && a.mineFrom != nil && !(p.grid && p.playing) // a video of it plays: back to its covers first
@@ -1212,39 +1201,31 @@ func (a *app) topBar(c *ui.Context, p *page) {
 				}
 			}
 		})
-		ui.Row(c.Key("search-slot")).Grow(1).Basis(0).MinWidth(searchMin).Justify(ui.Center).Children(func() {
-			a.topBarSearch(c, p)
+		left, fieldW := a.searchField(c)
+		field := ui.Row(c).Absolute().Top(10).Left(left).Width(fieldW).Height(36).Radius(12).PaddingStart(14).
+			AlignItems(ui.Center).Background(pal.searchTint).Shadow(0, 6, 18, -8, pal.searchShadow)
+		if c.Focused(a.searchBox) {
+			field.Border(1, pal.focusBorder)
+		} else {
+			field.Border(1, pal.searchBorder)
+		}
+		field.Children(func() {
+			hint := "搜索你感兴趣的内容"
+			if !a.isTikTok() && p.isLiveOnly() {
+				hint = "搜索直播间"
+			}
+			in := ui.TextInputBase(c.Key("search"), &a.query).Bind(&a.searchBox).Grow(1).
+				Placeholder(tl(hint)).FontSize(13.5).Label(tl("搜索"))
+			if in.Submitted() {
+				a.search(a.query)
+			} else if in.Changed() {
+				a.suggest()
+			}
+			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
+			if searchButton(c, "go", fieldW).Clicked() {
+				a.search(a.query)
+			}
 		})
-		right := ui.Row(c.Key("top-right")).Margin(0, a.topRightInset(c), 0, 0).Gap(6).
-			AlignItems(ui.Center).JustifySelf(ui.End).Shrink(0)
-		a.topRightControls(c, right, true)
-	})
-}
-
-func (a *app) topBarSearch(c *ui.Context, p *page) {
-	field := ui.Row(c.Key("search-field")).Bind(&a.topSearchField).Grow(1).Shrink(1).MinWidth(0).MaxWidth(searchMaxW).
-		Height(36).Radius(12).PaddingStart(14).AlignItems(ui.Center).Background(pal.searchTint).Shadow(0, 6, 18, -8, pal.searchShadow)
-	if c.Focused(a.searchBox) {
-		field.Border(1, pal.focusBorder)
-	} else {
-		field.Border(1, pal.searchBorder)
-	}
-	field.Children(func() {
-		hint := "搜索你感兴趣的内容"
-		if !a.isTikTok() && p.isLiveOnly() {
-			hint = "搜索直播间"
-		}
-		in := ui.TextInputBase(c.Key("search"), &a.query).Bind(&a.searchBox).Grow(1).Shrink(1).MinWidth(0).
-			Placeholder(tl(hint)).FontSize(13.5).Label(tl("搜索"))
-		if in.Submitted() {
-			a.search(a.query)
-		} else if in.Changed() {
-			a.suggest()
-		}
-		ui.Box(c).Width(1).Height(16).Background(pal.hairline)
-		if searchButton(c, "go", field.Bounds().W).Clicked() {
-			a.search(a.query)
-		}
 	})
 }
 
