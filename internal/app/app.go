@@ -252,9 +252,12 @@ type page struct {
 }
 
 // stageHUD tracks auto-hide state for the video stage overlays (controls,
-// caption, rail) and cursor.
+// caption, rail, top back button) and cursor. Overlays show once when the
+// stage first opens (unless 清屏 is active); after that, switching videos does
+// not wake the HUD in 沉浸播放 so manual switches and auto-next stay
+// unobstructed until the pointer moves or the HUD is pinned (#247, #544).
 type stageHUD struct {
-	slot           *slot
+	opened         bool
 	activeAt       time.Time
 	pointerX       float32
 	pointerY       float32
@@ -262,13 +265,11 @@ type stageHUD struct {
 	overlayHovered bool
 }
 
-// want updates stage pointer activity for s and reports whether the HUD should
-// be visible and how long until it should auto-hide. In clear screen mode (#247),
-// switching videos does not wake the bottom controls bar so browsing stays
-// picture-only until the user moves the pointer or hovers the bar.
-func (h *stageHUD) want(s *slot, now time.Time, px, py float32, over, pinned, clear bool) (show bool, hideIn time.Duration) {
-	if h.slot != s {
-		h.slot = s
+// want updates stage pointer activity and reports whether the HUD should be
+// visible and how long until it should auto-hide.
+func (h *stageHUD) want(now time.Time, px, py float32, over, pinned, clear bool) (show bool, hideIn time.Duration) {
+	if !h.opened {
+		h.opened = true
 		if !clear {
 			h.activeAt = now
 		}
@@ -981,6 +982,7 @@ func (a *app) backMine() {
 	a.sheet = nil
 	a.pages = pages
 	a.paused = pages[len(pages)-1].paused
+	a.exitTheaterIfNotPlaying()
 	a.fill()
 }
 
@@ -1385,12 +1387,12 @@ func (a *app) applyLoginRecheck(what string, st loginCheck) {
 }
 
 // verifyPassport, for a write Douyin held for the account's identity
-// verification (dy.ErrVerifyPassport, #260), shows douyinHome over the
-// window and has it send the held write again: on that answer Douyin's SDK
-// brings its 短信 / 扫码 verification up over the page, and once the user is
-// through the write goes once more. landed runs with Douyin's answer when
-// it took the write; nothing else sends it again, so it lands at most once.
-// It tells whether err was such a write.
+// verification (dy.ErrVerifyPassport, #260, #555), shows douyinHome over the
+// window, triggers Douyin's bundled passport verification SDK with the
+// gateway's x-tt-verify-passport-decision payload so its 短信 / 扫码 overlay
+// appears on the page, and resends the held write once verification passes.
+// landed runs with Douyin's answer when it took the write; nothing else sends
+// it again, so it lands at most once. It tells whether err was such a write.
 func (a *app) verifyPassport(err error, landed func([]byte)) bool {
 	var pe *dy.PassportError
 	if !errors.As(err, &pe) {
@@ -1439,27 +1441,82 @@ func (a *app) verifyPassport(err error, landed func([]byte)) bool {
 	return true
 }
 
-// passPassport sends pe's write from the laid-out page until Douyin takes
-// it: held again, it waits for Douyin's verification to come up over the
-// page and go, then sends it once more, three times at most.
+// passPassport runs Douyin's passport verification UI on the laid-out page
+// using pe.Decision, then resends pe's write until Douyin accepts it (three
+// rounds at most). If Douyin's bundled verification dispatcher cannot be found,
+// it falls back to resending and watching the page DOM for verification UI.
 func (a *app) passPassport(ctx context.Context, pe *dy.PassportError) ([]byte, error) {
 	if _, err := a.web.Eval(ctx, `while (!(innerWidth > 0 && innerHeight > 0)) await new Promise(r => setTimeout(r, 100));
 while (document.readyState !== "complete") await new Promise(r => setTimeout(r, 100));
 return true;`); err != nil {
 		return nil, err
 	}
-	for round := 1; ; round++ {
-		b, err := pe.Resend(ctx)
-		if !errors.Is(err, dy.ErrVerifyPassport) || round == 3 {
+	return runPassportVerifyLoop(
+		ctx,
+		pe,
+		a.web.runPassportVerify,
+		func(ctx context.Context, cur *dy.PassportError) ([]byte, error) {
+			return cur.Resend(ctx)
+		},
+		func(ctx context.Context) bool {
+			return a.web.waitCaptcha(ctx, true, 15*time.Second)
+		},
+		func(ctx context.Context) bool {
+			return a.web.waitCaptcha(ctx, false, 0)
+		},
+	)
+}
+
+func runPassportVerifyLoop(
+	ctx context.Context,
+	pe *dy.PassportError,
+	trigger func(context.Context, string) (passportVerifyResult, error),
+	resend func(context.Context, *dy.PassportError) ([]byte, error),
+	waitShown func(context.Context) bool,
+	waitGone func(context.Context) bool,
+) ([]byte, error) {
+	cur := pe
+	sdkUnavailable := false
+	for round := 1; round <= 3; round++ {
+		if cur != nil && cur.Decision != "" && !sdkUnavailable && trigger != nil {
+			res, err := trigger(ctx, cur.Decision)
+			if err != nil {
+				return nil, err
+			}
+			switch res.State {
+			case passportVerifyPassed:
+				b, err := resend(ctx, cur)
+				var next *dy.PassportError
+				if !errors.As(err, &next) || round == 3 {
+					return b, err
+				}
+				cur = next
+				continue
+			case passportVerifyFailed:
+				return nil, errors.New("验证未通过或已取消")
+			default:
+				sdkUnavailable = true
+			}
+		}
+
+		b, err := resend(ctx, cur)
+		var next *dy.PassportError
+		if !errors.As(err, &next) || round == 3 {
 			return b, err
 		}
-		if !a.web.waitCaptcha(ctx, true, 15*time.Second) {
+		if (cur == nil || cur.Decision == "") && next.Decision != "" && !sdkUnavailable && trigger != nil {
+			cur = next
+			continue
+		}
+		if !waitShown(ctx) {
 			return nil, errors.New("抖音的身份验证没有出现，可在抖音 App 里完成验证后再试")
 		}
-		if !a.web.waitCaptcha(ctx, false, 0) {
+		if !waitGone(ctx) {
 			return nil, ctx.Err()
 		}
+		cur = next
 	}
+	return nil, dy.ErrVerifyPassport
 }
 
 // waitCaptcha waits, up to within (none: as long as ctx), until the page
@@ -2361,6 +2418,7 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 		t = sheetTabComments
 	}
 	sh.tab, sh.fading, sh.draft.emojiOpen = t, false, false
+	sh.draft.closeMention()
 	if t == sheetTabComments {
 		if len(sh.items) == 0 && sh.next != nil {
 			a.moreComments(sh)
@@ -2871,8 +2929,9 @@ func (a *app) escape() {
 		a.relations.open = false
 		return
 	}
-	if a.sheet != nil && a.sheet.draft.emojiOpen {
+	if a.sheet != nil && (a.sheet.draft.emojiOpen || a.sheet.draft.mention.open) {
 		a.sheet.draft.emojiOpen = false
+		a.sheet.draft.dismissMention()
 		return
 	}
 	if a.theater { // out of 网页全屏 or full screen first
@@ -3096,6 +3155,7 @@ func (a *app) post(fn func()) {
 		if a.splitWin != nil {
 			a.splitWin.Invalidate()
 		}
+		a.biliInvalidateWindows()
 	})
 }
 
@@ -3315,6 +3375,7 @@ func (a *app) open(p *page) {
 	a.chaptersOpen = false
 	a.scaleOpen = false
 	a.paused = false
+	a.exitTheaterIfNotPlaying()
 	a.fill()
 }
 
@@ -3459,7 +3520,14 @@ func (a *app) root(r *page) {
 	a.emojiCache = nil
 	a.dmShapes = danmakuShapeCache{}
 	a.clearDanmakuCanvases()
+	a.exitTheaterIfNotPlaying()
 	a.fill()
+}
+
+func (a *app) exitTheaterIfNotPlaying() {
+	if a.theater && (len(a.pages) == 0 || !a.cur().plays()) {
+		a.setFullScreen(false)
+	}
 }
 
 // refresh empties p and loads it anew, from the top where it has a restart:
@@ -3608,6 +3676,7 @@ func (a *app) back() {
 			a.hold(p.list[p.idx])
 		}
 		p.playing, a.sheet = false, nil
+		a.exitTheaterIfNotPlaying()
 		a.fill()
 		return
 	}
@@ -3621,6 +3690,7 @@ func (a *app) back() {
 	a.pages = a.pages[:len(a.pages)-1]
 	a.sheet = nil
 	a.paused = a.cur().paused
+	a.exitTheaterIfNotPlaying()
 	a.fill()
 }
 
@@ -4145,7 +4215,22 @@ func (a *app) release(s *slot) {
 			s.resume = s.seekTarget
 		}
 	}
-	s.players.close()
+	if sp, ok := s.vp.(*streamPlayer); ok && a.mainVideo.retire(sp) {
+		if s.live != nil && s.live != sp.live {
+			s.live.Close()
+		}
+		if s.ap != nil {
+			s.ap.Close()
+		}
+		if s.music != nil {
+			s.music.Close()
+		}
+		if s.file != nil {
+			s.file.Close()
+		}
+	} else {
+		s.players.close()
+	}
 	s.players = players{}
 	s.clock.stop(a.clockNow())
 	if a.clip != nil && a.clip.s == s {
@@ -4236,6 +4321,9 @@ func (a *app) syncAwake() {
 		}
 	}
 	if sp, ok := a.sidePlayback(); !on && ok && sp.vp != nil && sp.vp.Playing() { // 分屏's side plays on
+		on, display = true, true
+	}
+	if !on && a.biliAnyWindowPlaying() {
 		on, display = true, true
 	}
 	if on == (a.awake != nil) && (!on || display == a.awakeDisplay) {
@@ -4483,6 +4571,9 @@ func (a *app) windowAway() bool {
 	if a.splitWin != nil && (a.awaySideMin || a.awaySideOff || a.splitWin.IsMinimized()) {
 		return true
 	}
+	if a.biliAnyWindowAway() {
+		return true
+	}
 	return false
 }
 
@@ -4490,6 +4581,9 @@ func (a *app) windowAway() bool {
 // loading its next episode/video) and needs periodic background ticks.
 func (a *app) awayPlaybackActive() bool {
 	if sp, ok := a.sidePlayback(); ok && !sp.paused {
+		return true
+	}
+	if a.biliAnyWindowPlaybackActive() {
 		return true
 	}
 	switch {
@@ -4563,6 +4657,7 @@ func (a *app) followVideo() {
 	if sp, ok := a.sidePlayback(); ok && !sp.paused && sp.tick != nil {
 		sp.tick()
 	}
+	a.biliFollowWindows(follow)
 	switch {
 	case a.hgPlaying():
 		if hp := a.hg.player; hp != nil && !hp.paused {
@@ -5238,6 +5333,7 @@ func Run() error {
 					a.release(s)
 				}
 			}
+			a.mainVideo.hide()
 			a.closeAISubSession()
 			a.setPip(false)
 			a.closeSplitWindow()

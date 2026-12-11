@@ -259,7 +259,7 @@ func (a *app) view(c *ui.Context) {
 	defer a.saveSettings()
 
 	liveInputFocused := a.isShortVideo() && a.liveChat != nil && c.Focused(a.liveChat.input)
-	commentInputFocused := a.isShortVideo() && a.sheet != nil && a.sheet.tab == sheetTabComments && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
+	commentInputFocused := a.isShortVideo() && a.sheet != nil && a.sheet.tab == sheetTabComments && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen || a.sheet.draft.mention.open)
 	settingsInputFocused := c.Focused(a.settingsSearchBox) || c.Focused(a.settingsKeyBox) || c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox) || c.Focused(a.ext.argsBox) || c.Focused(a.pluginMarketURLBox) || c.Focused(a.uiFontBox)
 	hgSearchFocused := a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox)
 	biliSearchFocused := a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox)
@@ -506,6 +506,8 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.mainVideo.background(c, pal.bg)
 		if a.theater && p.plays() { // 网页全屏: the video filling the window, its comments beside it once opened
+			_, h := a.roomSize(c)
+			a.dock(c, h)
 			// sh, not a.sheet, goes under the video: the rail laid out
 			// before it may close a.sheet this frame (#299).
 			if sh := a.sheet; sh != nil && a.commentsBelow {
@@ -631,9 +633,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.brandMenu(c, a.brandMenuLeft())
 	px, py, over := root.PointerPosition()
-	// The left edge brings back the page's dock while it is away (#331),
-	// which 网页全屏 does not draw: the mode dock waits.
-	a.edgeDock(c, px, py, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen && (a.theater || !a.dockAway()))
+	a.edgeDock(c, px, py, over, a.leftEdge(modalOpen) == leftEdgeModeDock)
 	a.modeDropZone(c)
 	if a.dragTrack.settle() {
 		c.Invalidate()
@@ -708,6 +708,7 @@ func (a *app) view(c *ui.Context) {
 	if a.splitWin != nil {
 		a.splitWin.Invalidate()
 	}
+	a.biliInvalidateWindows()
 }
 
 // The search field's room in the top bar, between what is at its left (back
@@ -1848,7 +1849,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 	if a.mode == modeDouyin {
 		box.Transition(ui.ElementTransition{Width: true, Duration: videoSheetMotion.Duration, Ease: smoothstep})
 	}
-	if p.idx < len(p.list) && !a.listen && !a.pipOn && (nativePlayer(p.list[p.idx].vp) || nativePlayer(a.clipPlayer(p.list[p.idx]))) {
+	if p.idx < len(p.list) && !a.listen && !a.pipOn && (nativeVideoReady(p.list[p.idx].vp) || nativeVideoReady(a.clipPlayer(p.list[p.idx]))) {
 		box.Background(ui.Color{})
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool {
@@ -1926,7 +1927,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen ||
 			a.collectFolders != nil && a.collectFolders.open || a.lv.catOpen ||
 			c.Focused(a.dmBox) || overBar || overOverlay
-		wantControls, hideIn := a.stageHUD.want(s, now, px, py, over, pinned, a.clear)
+		wantControls, hideIn := a.stageHUD.want(now, px, py, over, pinned, a.clear)
 		a.clearStage = true
 		if hideIn > 0 {
 			c.After(hideIn)
@@ -1966,7 +1967,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 					a.playbackCover(c, a.img.get(s.v.Poster), a.dyScale.fit())
 				}
 			}
-			a.slideIn(c, s, s.v.Poster, a.img, bounds.H)
+			a.slideInFit(c, s, s.v.Poster, a.img, bounds.H, a.dyScale.fit())
 			a.drawLikeHeart(c, s, bounds)
 			if a.paused && s.opened() {
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Children(func() {
@@ -2060,12 +2061,16 @@ func (a *app) stage(c *ui.Context, p *page) {
 			c.After(500 * time.Millisecond) // the time moves on
 		}
 		// 网页全屏 draws no top bar: the stage's top edge moves the window, as
-		// in the other players; the caption and rail above it keep their clicks.
+		// in the other players; the top back button, caption and rail above it
+		// keep their clicks.
 		if a.theater && !a.fullScreen() {
 			ui.Box(c.Key("theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()
 		}
 		overlayHovered := albumNavHovered
 		if !a.clear { // 清屏: the video alone, the bar left to bring the rest back
+			if a.theater && a.stageTopOverlay(c, alpha, wantControls) {
+				overlayHovered = true
+			}
 			if a.caption(c, p, s, bounds.H, alpha, wantControls) {
 				overlayHovered = true
 			}
@@ -2094,6 +2099,34 @@ func (a *app) stage(c *ui.Context, p *page) {
 	})
 }
 
+// stageTopOverlay draws the top-left 退出网页全屏 back button over the
+// short-video stage in 网页全屏 (#549), matching biliStageTopOverlay. It fades
+// with the stage HUD, clears the OS window buttons, and keeps the HUD pinned
+// while hovered.
+func (a *app) stageTopOverlay(c *ui.Context, alpha float32, active bool) bool {
+	if alpha <= 0.01 && !active {
+		return false
+	}
+	padL, padR := a.windowButtonsInset(c, 16)
+	row := ui.Row(c.Key("stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(14, padR, 28, padL).Gap(10).
+		AlignItems(ui.Center).Opacity(alpha).PassThrough().
+		Gradient(ui.RGBA(0, 0, 0, 0.56), ui.RGBA(0, 0, 0, 0), 180)
+	hovered := false
+	row.Children(func() {
+		back := iconButton(c.Key("theater-back"), iconBack, 18, white, "退出网页全屏")
+		if !active {
+			back.PassThrough()
+		}
+		if active && back.Hovered() {
+			hovered = true
+		}
+		if back.Clicked() {
+			a.setFullScreen(false)
+		}
+	})
+	return hovered
+}
+
 func (a *app) playbackCover(c *ui.Context, bmp *ui.Bitmap, fit ui.Fit) {
 	// Keep the cover above the native layer until that layer can display a frame.
 	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGB(0, 0, 0)).PassThrough().Children(func() {
@@ -2119,6 +2152,10 @@ const slideTime = 320 * time.Millisecond
 // over the picture (whose native layer cannot move) and h tall, until it is
 // over; then the picture shows as it is.
 func (a *app) slideIn(c *ui.Context, to any, cover string, img *images, h float32) {
+	a.slideInFit(c, to, cover, img, h, ui.Contain)
+}
+
+func (a *app) slideInFit(c *ui.Context, to any, cover string, img *images, h float32, fit ui.Fit) {
 	sl := a.slide
 	if sl == nil || h <= 0 {
 		return
@@ -2145,7 +2182,7 @@ func (a *app) slideIn(c *ui.Context, to any, cover string, img *images, h float3
 		}{{sl.from, -off * t}, {cover, off * (1 - t)}} {
 			page := ui.Box(c).Absolute().Left(0).Right(0).Top(it.y).Height(h)
 			if bmp := img.get(it.url); bmp != nil {
-				page.Children(func() { ui.Image(c, bmp).Fill().Fit(ui.Contain) })
+				page.Children(func() { ui.Image(c, bmp).Fill().Fit(fit) })
 			}
 		}
 	})
@@ -2400,7 +2437,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
 	ordered := len(a.pages) > 0 && a.cur().ordered()
 	hasChapters := !live && !s.v.IsAlbum() && len(s.v.Chapters) > 0
-	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom(), a.canShowRotateButton())
+	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom(), a.canShowRotateButton(), !s.v.IsAlbum())
 	of := slotDuration(s)
 	shown := at
 	if !live && a.dragging {
@@ -2516,6 +2553,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if show[barStealth] && iconButton(c.Key("stealth"), iconEyeOff, 17, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
 				a.toggleStealth()
 			}
+			if !s.v.IsAlbum() && show[barExt] {
+				a.extPlayerButton(c, "dy-ext", a.dyHandoff)
+			}
 			a.volumeButton(c)
 			a.fitButton(c, "fit", fit)
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
@@ -2553,19 +2593,20 @@ const (
 	barInput
 	barDanmakuSet
 	barStealth // 隐身模式 (#370)
+	barExt     // 外部播放 (#546)
 	barItems
 )
 
 // barWidth is how much of the bar each takes with the gap before it, as laid
 // out (measured 2026-11-24, the definition's widest, 1080P).
-var barWidth = [barItems]float32{76, chapterBarWideNeed, 51, 72, 104, 51, 75, 75, 75, 39, 39, rotationButtonSize + 6, 270, 36, 39}
+var barWidth = [barItems]float32{76, chapterBarWideNeed, 51, 72, 104, 51, 75, 75, 75, 39, 39, rotationButtonSize + 6, 270, 36, 39, 39}
 
 // barFit is which items a bar w wide shows: as many as fit, in barItem's
 // order, so that a narrower video, as with the comments open beside it,
 // drops the least needed first rather than pushing 全屏 out of sight. A
 // live stream's bar has its own few, and none of the rest; before the bar
 // is laid out (w 0) all show. 倒序 shows in an ordered page alone.
-func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded, canRotate bool) (show [barItems]bool) {
+func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded, canRotate, canExt bool) (show [barItems]bool) {
 	room := w - barBase(live)
 	for it := range barItems {
 		if it == barReverse && (live || !ordered) {
@@ -2577,8 +2618,11 @@ func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded, c
 		if it == barRotate && !canRotate {
 			continue
 		}
+		if it == barExt && !canExt {
+			continue
+		}
 		if live {
-			if it != barQuality && it != barScale && it != barClear && it != barPip && it != barRotate && it != barStealth && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
+			if it != barQuality && it != barScale && it != barClear && it != barPip && it != barRotate && it != barStealth && it != barExt && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
 				continue
 			}
 		} else if it == barSkipLive {
@@ -2971,6 +3015,7 @@ func (a *app) redraw() {
 	if a.splitWin != nil {
 		a.splitWin.Invalidate()
 	}
+	a.biliInvalidateWindows()
 }
 
 // The window's least size: what the dock, bars and rails need, or while a
@@ -3235,6 +3280,98 @@ func (a *app) showsPlayer() bool {
 		}
 	}
 	return len(a.pages) > 0 && a.cur().plays()
+}
+
+// leftEdgeOwner identifies which control owns pointer hover along the left edge.
+type leftEdgeOwner uint8
+
+const (
+	leftEdgeNone leftEdgeOwner = iota
+	leftEdgePageDock
+	leftEdgeModeDock
+)
+
+// showsBrandSwitcher tells whether the current view renders the top-left
+// brandSwitcher pill rather than a back header or fullscreen video.
+func (a *app) showsBrandSwitcher() bool {
+	if a.split.on && !a.split.detached && a.split.zoomed {
+		return false
+	}
+	if a.theater && a.showsPlayer() {
+		return false
+	}
+	switch a.mode {
+	case modeHongguo:
+		return a.hg == nil || a.hg.top() == nil
+	case modeBili:
+		return a.bili == nil || a.bili.top() == nil
+	case modeYouTube:
+		return a.yt == nil || a.yt.top() == nil
+	case modeRenren:
+		return a.rr == nil || a.rr.top() == nil
+	case modeTVBox:
+		return a.tv == nil || a.tv.top() == nil
+	case modeFanqie:
+		return a.fq == nil || a.fq.top() == nil
+	case modeLive:
+		return !(a.fullScreen() && a.livePlaying())
+	case modeXimalaya:
+		return a.xm == nil || a.xm.top() == nil
+	default:
+		if a.mode.isPlugin() {
+			p := a.activePlugin()
+			return p == nil || p.top() == nil
+		}
+	}
+	if len(a.pages) == 0 {
+		return false
+	}
+	p := a.cur()
+	if a.isHome(p) {
+		return true
+	}
+	return a.pages[0] == p && !(p.grid && p.playing) && !(a.isMine(p) && a.mineFrom != nil)
+}
+
+// pageDockAtEdge reports whether the active mode parks its left dock off-edge
+// for hover slide-out: 播放时隐藏侧栏 (#331) or short-video theater playback (#548).
+func (a *app) pageDockAtEdge() bool {
+	if a.split.on && !a.split.detached && a.split.zoomed {
+		return false
+	}
+	if !a.showsPlayer() {
+		return false
+	}
+	if a.theater {
+		return a.isShortVideo()
+	}
+	if a.mode == modeLive {
+		return false
+	}
+	if a.mode == modeBili && a.biliPlaying() && a.biliImmersiveWatch() && !a.commentsBelow {
+		return false
+	}
+	return a.dockAwayWhilePlaying
+}
+
+// leftEdge resolves the single owner of the window's left edge (#538, #548).
+func (a *app) leftEdge(modalOpen bool) leftEdgeOwner {
+	if modalOpen || a.brandMenuOpen {
+		return leftEdgeNone
+	}
+	if a.pageDockAtEdge() {
+		return leftEdgePageDock
+	}
+	if a.mode == modeFanqie && a.fq != nil && a.fq.top() != nil && a.fq.top().kind == fqPageReader && a.fq.reader.tocOpen {
+		return leftEdgeNone
+	}
+	if a.dockOff {
+		return leftEdgeNone
+	}
+	if a.showsPlayer() || !a.showsBrandSwitcher() {
+		return leftEdgeModeDock
+	}
+	return leftEdgeNone
 }
 
 // canFit tells whether 贴合视频 shows: in 网页全屏, where the window is the
@@ -5674,6 +5811,7 @@ var (
 	iconLivePhoto      = strokeIcon(`<circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="9.25" stroke-dasharray="1.6 2.4"/>`)
 	iconZoomOut        = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M8 11h6"/>`)
 	iconCopy           = strokeIcon(`<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`)
+	iconAt             = strokeIcon(`<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>`)
 	iconSmile          = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.5 2.2 2.2 3.5 2.2s2.5-.7 3.5-2.2"/><circle cx="9" cy="9.5" r=".8" fill="currentColor"/><circle cx="15" cy="9.5" r=".8" fill="currentColor"/>`)
 	iconImages         = strokeIcon(`<rect x="7" y="7" width="14" height="14" rx="2"/><path d="M17 3H5a2 2 0 0 0-2 2v12"/>`)
 	iconImage          = strokeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-6 6-2-2-5 5"/>`)

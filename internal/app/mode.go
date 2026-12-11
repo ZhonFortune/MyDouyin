@@ -466,13 +466,16 @@ func (a *app) biliSuspend() {
 		if a.bili.live != nil {
 			a.bili.live.closeAll()
 		}
-		a.bili.img.clear()
+		if !a.biliHasWindows() {
+			a.bili.img.clear()
+		}
 	}
 	a.dropPicture(modeBili)
 }
 
 // biliClose cleans up Bilibili resources on window close.
 func (a *app) biliClose() {
+	a.biliCloseAllWindows()
 	a.biliSuspend()
 	a.bili = nil
 }
@@ -2102,8 +2105,8 @@ var dockMotion = ui.ElementTransition{
 }
 
 // edgeDock brings the dock out, or puts it away, by where the pointer is
-// in the window (px, py, over), and draws it while it is out. offered is false
-// where it has no place: no player showing, or a dialog or menu over it.
+// in the window (px, py, over), and draws it while it is out. offered is true
+// when leftEdge grants the window's left edge to the cross-mode switcher.
 func (a *app) edgeDock(c *ui.Context, px, py float32, over, offered bool) {
 	d := &a.edge
 	if !offered || a.dockOff {
